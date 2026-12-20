@@ -7,7 +7,7 @@ LIBDIR   := $(firstword $(foreach d,/usr/lib /usr/lib64 /usr/lib/x86_64-linux-gn
 LDS      := $(firstword $(wildcard $(LIBDIR)/elf_$(ARCH)_efi.lds $(LIBDIR)/gnuefi/elf_$(ARCH)_efi.lds))
 CRT0     := $(firstword $(wildcard $(LIBDIR)/crt0-efi-$(ARCH).o $(LIBDIR)/gnuefi/crt0-efi-$(ARCH).o))
 
-CFLAGS   := -I$(INCDIR) -I$(INCDIR)/$(ARCH) -I$(INCDIR)/protocol \
+CFLAGS   := -std=gnu17 -I$(INCDIR) -I$(INCDIR)/$(ARCH) -I$(INCDIR)/protocol \
             -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
             -fpic -ffreestanding -fno-stack-protector -fno-stack-check -fshort-wchar \
             -mno-red-zone -maccumulate-outgoing-args -fno-strict-aliasing -DEFI_FUNCTION_WRAPPER
