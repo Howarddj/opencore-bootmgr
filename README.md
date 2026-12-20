@@ -1,0 +1,70 @@
+# opencore-bootmgr
+
+An EFI boot option manager that runs as an **OpenCore Tool**. It edits the firmware's
+`Boot####` / `BootOrder` NVRAM variables from the OpenCore picker, so you can fix boot
+entries without an OS or a UEFI shell. About 100 KB, x86_64.
+
+## Features
+
+- List every `Boot####` entry in BootOrder order, with description and full device path
+- Reorder (`[` / `]` or PgUp / PgDn), enable/disable (Space), add to / remove from BootOrder (`O`)
+- Rename (`R`) and delete (`Del` / `X`), including dangling BootOrder items whose variable is gone
+- Add entries: scan every EFI system partition for boot loaders (Windows, GRUB, rEFInd, systemd-boot, OpenCore, fallback), or browse any volume for an `.efi`
+- `Enter` boots an entry right now; `N` sets / clears one-shot `BootNext` (offers a restart)
+- Backup (`B`) and restore (`I`) of the whole boot configuration to a file on the volume the tool was started from. A snapshot (`\BootMgr.auto.bak`) is also written automatically before the first change of every session
+- The OpenCore entry is highlighted; disabling or deleting it asks for extra confirmation
+
+## Install
+
+1. Build (`make`, needs `gnu-efi`; `pacman -S gnu-efi` on Arch) or take `BootMgr.efi` from a release.
+2. Copy it to `EFI/OC/Tools/BootMgr.efi`.
+3. Add to `config.plist` under `Misc > Tools`:
+
+```xml
+<dict>
+    <key>Arguments</key><string></string>
+    <key>Auxiliary</key><false/>
+    <key>Comment</key><string>Boot Option Manager</string>
+    <key>Enabled</key><true/>
+    <key>Flavour</key><string>Auto</string>
+    <key>FullNvramAccess</key><true/>
+    <key>Name</key><string>Boot Option Manager</string>
+    <key>Path</key><string>BootMgr.efi</string>
+    <key>RealPath</key><false/>
+    <key>TextMode</key><true/>
+</dict>
+```
+
+If you set `Auxiliary` to true, make sure `Misc > Boot > HideAuxiliary` does not hide it
+
+## OpenCore NVRAM caveat
+
+If `Booter > Quirks > RequestBootVarRouting` is on, OpenCore redirects `Boot####` writes into its own
+vendor GUID while it runs. `FullNvramAccess` is meant to give a tool the real variables; check your
+OpenCore version's `Configuration.pdf` for the exact behaviour. If a change appears to apply but is gone after
+a restart, this is the first thing to check. This has been tested against OVMF in QEMU
+(see `tests/`), not yet on real OpenCore hardware, so **take a `B` backup before your first real edit**.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| Up / Down, Home / End | select |
+| `[` `]` or PgUp / PgDn | move in BootOrder |
+| Space | enable / disable |
+| `O` | add to / remove from BootOrder |
+| Enter | boot selected entry now |
+| `N` | set / clear BootNext |
+| `A` | add entry (scan or browse) |
+| `R` | rename |
+| Del or `X` | delete |
+| `B` / `I` | backup / restore |
+| Esc or `Q` | exit back to OpenCore |
+
+## Testing
+
+`tests/qemu_drive.py` boots the tool in QEMU + OVMF over the serial console and sends keystrokes
+(`apt install qemu-system-x86 ovmf mtools`; see the header of the script). Add, move, toggle, rename,
+BootNext, delete, backup/restore and persistence across a reboot were exercised this way.
+
+MIT licensed.
