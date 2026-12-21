@@ -146,6 +146,13 @@ BOOLEAN GuiInit(BOOLEAN wantPointer, UINT32 theme) {
     Sp = NULL; Ap = NULL; Mx = My = -1; Btn = FALSE;
     if (wantPointer) {
         EFI_GUID ag = EFI_ABSOLUTE_POINTER_PROTOCOL_GUID, sg = EFI_SIMPLE_POINTER_PROTOCOL_GUID;
+        {   /* like the shell's "connect -r": USB and I2C trackpads often have no driver until asked (PartMgr does this too) */
+            EFI_HANDLE *hs = NULL; UINTN n = 0;
+            if (!EFI_ERROR(BS->LocateHandleBuffer(AllHandles, NULL, NULL, &n, &hs)) && hs) {
+                for (UINTN i = 0; i < n; i++) BS->ConnectController(hs[i], NULL, NULL, TRUE);
+                FreePool(hs);
+            }
+        }
         if (EFI_ERROR(BS->HandleProtocol(ST->ConsoleInHandle, &ag, (VOID **)&Ap))) { Ap = NULL; BS->LocateProtocol(&ag, NULL, (VOID **)&Ap); }
         if (EFI_ERROR(BS->HandleProtocol(ST->ConsoleInHandle, &sg, (VOID **)&Sp))) { Sp = NULL; BS->LocateProtocol(&sg, NULL, (VOID **)&Sp); }
         if (Ap && (!Ap->Mode || Ap->Mode->AbsoluteMaxX <= Ap->Mode->AbsoluteMinX || Ap->Mode->AbsoluteMaxY <= Ap->Mode->AbsoluteMinY)) Ap = NULL;
@@ -252,8 +259,8 @@ EFI_INPUT_KEY GuiKey(VOID) {
 }
 UINT32 GuiClickRow(VOID) { return ClickRow; }
 VOID GuiPointerInfo(CHAR16 *out, UINTN size) {
-    if (Ap) SPrint(out, size, L"Pointer: absolute (touch/tablet), %ld..%ld x %ld..%ld", Ap->Mode->AbsoluteMinX, Ap->Mode->AbsoluteMaxX, Ap->Mode->AbsoluteMinY, Ap->Mode->AbsoluteMaxY);
-    else if (Sp) SPrint(out, size, L"Pointer: mouse/trackpad, resolution %ld x %ld", Sp->Mode->ResolutionX, Sp->Mode->ResolutionY);
+    CHAR16 *a = Ap ? L"absolute (touch/tablet)" : L"", *r = Sp ? L"mouse/trackpad" : L"";
+    if (Ap || Sp) SPrint(out, size, L"Pointer: %s%s%s. The arrow appears once it moves.", a, Ap && Sp ? L" and " : L"", r);
     else SPrint(out, size, L"Pointer: none found (keyboard only)");
 }
 

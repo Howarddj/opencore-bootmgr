@@ -9,7 +9,7 @@
  */
 #include "ui.h"
 
-#define VERSION_STR  L"0.2.1"
+#define VERSION_STR  L"0.2.2"
 #define MAXE         128
 #define MAXITEMS     400
 #define DESC_MAX     80
