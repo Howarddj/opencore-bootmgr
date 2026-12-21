@@ -146,39 +146,12 @@ BOOLEAN GuiInit(BOOLEAN wantPointer, UINT32 theme) {
     Sp = NULL; Ap = NULL; Mx = My = -1; Btn = FALSE;
     if (wantPointer) {
         EFI_GUID ag = EFI_ABSOLUTE_POINTER_PROTOCOL_GUID, sg = EFI_SIMPLE_POINTER_PROTOCOL_GUID;
-        for (int pass = 0; pass < 2 && !Ap; pass++) {
-            if (pass == 0) {          /* USB and I2C pointers often aren't connected until asked */
-                EFI_HANDLE *hs = NULL; UINTN n = 0;
-                if (!EFI_ERROR(BS->LocateHandleBuffer(AllHandles, NULL, NULL, &n, &hs)) && hs) {
-                    for (UINTN i = 0; i < n; i++) BS->ConnectController(hs[i], NULL, NULL, TRUE);
-                    FreePool(hs);
-                }
-            }
-            EFI_HANDLE *hs = NULL; UINTN n = 0;
-            {   /* the console input's own pointer first */
-                EFI_ABSOLUTE_POINTER_PROTOCOL *a = NULL;
-                if (!EFI_ERROR(BS->HandleProtocol(ST->ConsoleInHandle, &ag, (VOID **)&a)) && a && a->Mode && a->Mode->AbsoluteMaxX > a->Mode->AbsoluteMinX) Ap = a;
-            }
-            if (!Ap && !EFI_ERROR(BS->LocateHandleBuffer(ByProtocol, &ag, NULL, &n, &hs)) && hs) {
-                for (UINTN i = 0; i < n && !Ap; i++) {
-                    EFI_ABSOLUTE_POINTER_PROTOCOL *a = NULL;
-                    if (!EFI_ERROR(BS->HandleProtocol(hs[i], &ag, (VOID **)&a)) && a && a->Mode && a->Mode->AbsoluteMaxX > a->Mode->AbsoluteMinX && a->Mode->AbsoluteMaxY > a->Mode->AbsoluteMinY) Ap = a;
-                }
-                FreePool(hs);
-            }
-        }
-        if (!Ap) {
-            EFI_HANDLE *hs = NULL; UINTN n = 0;
-            if (EFI_ERROR(BS->HandleProtocol(ST->ConsoleInHandle, &sg, (VOID **)&Sp))) Sp = NULL;
-            if (!Sp && !EFI_ERROR(BS->LocateHandleBuffer(ByProtocol, &sg, NULL, &n, &hs)) && hs) {
-                for (UINTN i = 0; i < n && !Sp; i++) BS->HandleProtocol(hs[i], &sg, (VOID **)&Sp);
-                FreePool(hs);
-            }
-        }
+        if (EFI_ERROR(BS->HandleProtocol(ST->ConsoleInHandle, &ag, (VOID **)&Ap))) { Ap = NULL; BS->LocateProtocol(&ag, NULL, (VOID **)&Ap); }
+        if (EFI_ERROR(BS->HandleProtocol(ST->ConsoleInHandle, &sg, (VOID **)&Sp))) { Sp = NULL; BS->LocateProtocol(&sg, NULL, (VOID **)&Sp); }
+        if (Ap && (!Ap->Mode || Ap->Mode->AbsoluteMaxX <= Ap->Mode->AbsoluteMinX || Ap->Mode->AbsoluteMaxY <= Ap->Mode->AbsoluteMinY)) Ap = NULL;
         if (Ap) Ap->Reset(Ap, FALSE);
         if (Sp) Sp->Reset(Sp, FALSE);
-        if (Ap || Sp) { Mx = SW / 2; My = SH / 2; }
-    }
+    }   /* the arrow only appears once the pointer has really moved, so a dead trackpad leaves no stuck cursor */
     ST->ConOut->EnableCursor(ST->ConOut, FALSE);
     return TRUE;
 }
@@ -221,6 +194,7 @@ static BOOLEAN PollPointer(EFI_INPUT_KEY *k) {
             if (!dx && st.RelativeMovementX) dx = st.RelativeMovementX > 0 ? 1 : -1;
             if (!dy && st.RelativeMovementY) dy = st.RelativeMovementY > 0 ? 1 : -1;
             if (dx || dy) {
+                if (Mx < 0) { Mx = SW / 2; My = SH / 2; }
                 Mx += dx; My += dy; moved = TRUE;
                 if (Mx < 0) Mx = 0; if (My < 0) My = 0; if (Mx >= SW) Mx = SW - 1; if (My >= SH) My = SH - 1;
             }
@@ -268,19 +242,12 @@ EFI_INPUT_KEY GuiKey(VOID) {
         StepN++; return t;
     }
 #endif
-    EFI_EVENT ev[3]; UINTN n = 0, idx; EFI_INPUT_KEY k;
-    ev[n++] = ST->ConIn->WaitForKey;
-    if (Sp) ev[n++] = Sp->WaitForInput;
-    if (Ap) ev[n++] = Ap->WaitForInput;
+    EFI_INPUT_KEY k;
     for (;;) {
-        if (n > 1) {   /* some pointer drivers never signal: poll as well */
-            EFI_EVENT tm; BS->CreateEvent(EVT_TIMER, 0, NULL, NULL, &tm); BS->SetTimer(tm, TimerRelative, 300000);
-            EFI_EVENT all[4]; for (UINTN i = 0; i < n; i++) all[i] = ev[i];
-            all[n] = tm; BS->WaitForEvent(n + 1, all, &idx); BS->CloseEvent(tm);
-        } else BS->WaitForEvent(1, ev, &idx);
         if (!EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &k))) return k;
         k.ScanCode = 0; k.UnicodeChar = 0;
-        if (PollPointer(&k)) return k;
+        if (Sp || Ap) { if (PollPointer(&k)) return k; }
+        BS->Stall(10000);
     }
 }
 UINT32 GuiClickRow(VOID) { return ClickRow; }
@@ -305,16 +272,33 @@ static UINT32 CatColor(UINT8 cat) {
 }
 static const UINT8 CatIcon[] = { IC_CAT_UNKNOWN, IC_GEAR, IC_GRID, IC_MONITOR, IC_TERMINAL, IC_HDD, IC_USB, IC_NETWORK };
 
-static INTN BtnW(CHAR16 *label) { return TextW(FR, label) + 28 * S; }
-static INTN IBtnW(CHAR16 *label) { return TextW(FR, label) + 28 * S + ICON + 7 * S; }
+static VOID KeyName(CHAR16 ch, UINT16 scan, CHAR16 *out) {
+    out[0] = 0;
+    if (scan == 0x17) { StrCpy(out, L"Esc"); return; }
+    if (ch == ' ') StrCpy(out, L"Space");
+    else if (ch == CHAR_CARRIAGE_RETURN) StrCpy(out, L"Enter");
+    else if (ch > ' ' && ch < 127) { out[0] = (ch >= 'a' && ch <= 'z') ? ch - 32 : ch; out[1] = 0; }
+}
+static INTN CapW(CHAR16 *name) { return name[0] ? TextW(FR, name) + 12 * S : 0; }
+static INTN BtnW(CHAR16 *label, CHAR16 ch, UINT16 scan) { CHAR16 k[8]; KeyName(ch, scan, k); return TextW(FR, label) + 28 * S + (k[0] ? CapW(k) + 8 * S : 0); }
+static INTN IBtnW(CHAR16 *label, CHAR16 ch, UINT16 scan) { return BtnW(label, ch, scan) + ICON + 7 * S; }
+static VOID Cap(INTN x, INTN y, INTN h, CHAR16 *name, UINT32 fg) {          /* the key's name in a small outlined box */
+    INTN w = CapW(name), ch = FR->height + 2 * S;
+    if (!w) return;
+    INTN cy = y + (h - ch) / 2;
+    Round(x, cy, w, ch, 4 * S, Mix(fg, C_PANEL2, 90));
+    Round(x + S, cy + S, w - 2 * S, ch - 2 * S, 3 * S, Mix(C_PANEL2, C_PANEL, 160));
+    Text(x + 6 * S, cy + S, FR, name, fg, 0);
+}
 static VOID Button(INTN x, INTN y, INTN w, INTN h, CHAR16 *label, CHAR16 key, BOOLEAN on, BOOLEAN primary, INTN icon) {
     UINT32 bg = !on ? C_PANEL : primary ? C_ACCENT : C_PANEL2, fg = !on ? P.dis : primary ? 0xFFFFFF : C_TEXT;
+    CHAR16 kn[8]; KeyName(key, 0, kn);
+    INTN tw = TextW(FR, label), kw = kn[0] ? CapW(kn) + 8 * S : 0, iw = icon >= 0 ? ICON + 7 * S : 0;
+    INTN cx = x + (w - (iw + tw + kw)) / 2;
     Round(x, y, w, h, 7 * S, bg);
-    if (icon >= 0) {
-        INTN tw = TextW(FR, label), cx = x + (w - (ICON + 7 * S + tw)) / 2;
-        Icon(cx, y + (h - ICON) / 2, (UINTN)icon, fg);
-        Text(cx + ICON + 7 * S, y + (h - FR->height) / 2, FR, label, fg, 0);
-    } else TextC(x + w / 2, y + (h - FR->height) / 2, FR, label, fg);
+    if (icon >= 0) Icon(cx, y + (h - ICON) / 2, (UINTN)icon, fg);
+    Text(cx + iw, y + (h - FR->height) / 2, FR, label, fg, 0);
+    if (kn[0]) Cap(cx + iw + tw + 8 * S, y, h, kn, on ? (primary ? 0xFFFFFF : C_DIM) : P.dis);
     if (on) Hit(x, y, w, h, 0, key, 0);
 }
 static VOID Switch(INTN x, INTN y, BOOLEAN on, BOOLEAN dim) {          /* the on/off pill of a row */
@@ -343,8 +327,8 @@ VOID GuiDraw(VIEW *v) {
         INTN h = lh + 10 * S, by = y - 5 * S, x = SW - m;
         struct { CHAR16 *l; CHAR16 k; INTN ic; } tb[] = { { L"Quit", 'q', IC_QUIT }, { L"Help", 'h', IC_HELP }, { L"Restore", 'i', IC_RESTORE }, { L"Backup", 'b', IC_SAVE } };
         for (UINTN i = 0; i < 4; i++) {
-            INTN w = IBtnW(tb[i].l);
-            if (x - w < m + 520 * S) { w = BtnW(tb[i].l); if (x - w < m + 520 * S) break; x -= w; Button(x, by, w, h, tb[i].l, tb[i].k, TRUE, FALSE, -1); }
+            INTN w = IBtnW(tb[i].l, tb[i].k, 0);
+            if (x - w < m + 520 * S) { w = BtnW(tb[i].l, tb[i].k, 0); if (x - w < m + 520 * S) break; x -= w; Button(x, by, w, h, tb[i].l, tb[i].k, TRUE, FALSE, -1); }
             else { x -= w; Button(x, by, w, h, tb[i].l, tb[i].k, TRUE, FALSE, tb[i].ic); }
             x -= 8 * S;
         }
@@ -401,10 +385,10 @@ VOID GuiDraw(VIEW *v) {
         { L"Add", 'a', v->CanEdit, IC_NEW }, { L"Rename", 'r', v->CanToggle, IC_NAME }, { L"Delete", 'x', v->HasSel, IC_DELETE },
     };
     INTN x = m, th = lh + 16 * S;
-    INTN wb = IBtnW(L"Boot now");
+    INTN wb = IBtnW(L"Boot now", CHAR_CARRIAGE_RETURN, 0);
     for (UINTN i = 0; i < sizeof(tb) / sizeof(tb[0]); i++) {
-        INTN w = IBtnW(tb[i].l);
-        if (x + w > SW - m - wb - 16 * S) { w = BtnW(tb[i].l); if (x + w > SW - m - wb - 16 * S) break; Button(x, y, w, th, tb[i].l, tb[i].k, tb[i].on, FALSE, -1); }
+        INTN w = IBtnW(tb[i].l, tb[i].k, 0);
+        if (x + w > SW - m - wb - 16 * S) { w = BtnW(tb[i].l, tb[i].k, 0); if (x + w > SW - m - wb - 16 * S) break; Button(x, y, w, th, tb[i].l, tb[i].k, tb[i].on, FALSE, -1); }
         else Button(x, y, w, th, tb[i].l, tb[i].k, tb[i].on, FALSE, tb[i].ic);
         x += w + 8 * S;
     }
@@ -536,9 +520,15 @@ static VOID Card(CHAR16 *title, CHAR16 *text, BOOLEAN warn, INTN extra, DBTN *b,
     *ox = x + pad; *oy = yy; *ow = w - 2 * pad;
     INTN bh = FR->height + 16 * S, bx = x + w - pad, by = y + h - pad - bh;
     for (UINTN i = nb; i-- > 0;) {
-        INTN bw = BtnW(b[i].l); bx -= bw;
+        INTN bw = BtnW(b[i].l, b[i].key, b[i].scan); bx -= bw;
         Round(bx, by, bw, bh, 7 * S, b[i].danger ? C_RED : b[i].primary ? C_ACCENT : C_PANEL2);
-        TextC(bx + bw / 2, by + 8 * S, FR, b[i].l, (b[i].danger || b[i].primary) ? 0xFFFFFF : C_TEXT);
+        {
+            CHAR16 kn[8]; KeyName(b[i].key, b[i].scan, kn);
+            UINT32 fg = (b[i].danger || b[i].primary) ? 0xFFFFFF : C_TEXT;
+            INTN tw = TextW(FR, b[i].l), kw = kn[0] ? CapW(kn) + 8 * S : 0, cx = bx + (bw - (tw + kw)) / 2;
+            Text(cx, by + 8 * S, FR, b[i].l, fg, 0);
+            if (kn[0]) Cap(cx + tw + 8 * S, by, bh, kn, fg == 0xFFFFFF ? 0xFFFFFF : C_DIM);
+        }
         Hit(bx, by, bw, bh, b[i].scan, b[i].key, 0);
         bx -= 10 * S;
     }

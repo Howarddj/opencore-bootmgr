@@ -8,7 +8,7 @@ It has a graphical UI in the same style as [opencore-partmgr](https://github.com
 
 ## Features
 
-- Graphical UI with mouse support: click a row to select it, click the switch to enable or disable, drag a segment of the boot-order strip to reorder, or use the buttons. Everything is also on the keyboard
+- Graphical UI that works fully from the keyboard: every button shows its key. The mouse or trackpad is optional: click a row to select it, click the switch to enable or disable, drag a segment of the boot-order strip to reorder, or use the buttons. The arrow only appears once the pointer has moved
 - Light or dark, following OpenCore (`PickerVariant` Chardonnay is light; otherwise the picker background colour decides)
 - List every `Boot####` entry in BootOrder order, with description and full device path
 - Reorder (`[` / `]` or PgUp / PgDn), enable/disable (Space), add to / remove from BootOrder (`O`)
