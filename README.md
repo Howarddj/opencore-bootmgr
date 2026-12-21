@@ -39,7 +39,7 @@ If you set `Auxiliary` to true, make sure `Misc > Boot > HideAuxiliary` does not
 
 ## OpenCore NVRAM caveat
 
-If `Booter > Quirks > RequestBootVarRouting` is on, OpenCore redirects `Boot####` writes into its own
+If `UEFI > Quirks > RequestBootVarRouting` is on, OpenCore redirects `Boot####` writes into its own
 vendor GUID while it runs. `FullNvramAccess` is meant to give a tool the real variables; check your
 OpenCore version's `Configuration.pdf` for the exact behaviour. If a change appears to apply but is gone after
 a restart, this is the first thing to check. This has been tested against OVMF in QEMU
