@@ -9,10 +9,10 @@ entries without an OS or a UEFI shell. About 100 KB, x86_64.
 - List every `Boot####` entry in BootOrder order, with description and full device path
 - Reorder (`[` / `]` or PgUp / PgDn), enable/disable (Space), add to / remove from BootOrder (`O`)
 - Rename (`R`) and delete (`Del` / `X`), including dangling BootOrder items whose variable is gone
-- Add entries: scan every EFI system partition for boot loaders (Windows, GRUB, rEFInd, systemd-boot, OpenCore, fallback), or browse any volume for an `.efi`
+- Add entries: scan the `\EFI` folder of every FAT volume for boot loaders (Windows, GRUB, rEFInd, systemd-boot, OpenCore, fallback; entries you already have are hidden), or browse any volume for an `.efi`
 - `Enter` boots an entry right now; `N` sets / clears one-shot `BootNext` (offers a restart)
 - Backup (`B`) and restore (`I`) of the whole boot configuration to a file on the volume the tool was started from. A snapshot (`\BootMgr.auto.bak`) is also written automatically before the first change of every session
-- The OpenCore entry is highlighted; disabling or deleting it asks for extra confirmation
+- The OpenCore entry (detected by its path or name) is highlighted; disabling or deleting it asks for extra confirmation
 
 ## Install
 
@@ -35,7 +35,7 @@ entries without an OS or a UEFI shell. About 100 KB, x86_64.
 </dict>
 ```
 
-If you set `Auxiliary` to true, make sure `Misc > Boot > HideAuxiliary` does not hide it
+If you set `Auxiliary` to true, make sure `Misc > Boot > HideAuxiliary` does not hide it.
 
 ## OpenCore NVRAM caveat
 
@@ -64,7 +64,7 @@ a restart, this is the first thing to check. This has been tested against OVMF i
 ## Testing
 
 `tests/qemu_drive.py` boots the tool in QEMU + OVMF over the serial console and sends keystrokes
-(`apt install qemu-system-x86 ovmf mtools`; see the header of the script). Add, move, toggle, rename,
+(setup and usage are in the script's docstring; needs `pyte`). Add, move, toggle, rename,
 BootNext, delete, backup/restore and persistence across a reboot were exercised this way.
 
 MIT licensed.
