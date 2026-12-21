@@ -7,10 +7,9 @@
  *
  * Built with gnu-efi. MIT licensed.
  */
-#include <efi.h>
-#include <efilib.h>
+#include "ui.h"
 
-#define VERSION_STR  L"0.1.1"
+#define VERSION_STR  L"0.2.0"
 #define MAXE         128
 #define MAXITEMS     400
 #define DESC_MAX     80
@@ -90,6 +89,13 @@ static EFI_INPUT_KEY GetKey(void)
             return k;
     }
 }
+
+static BOOLEAN Gfx, gNoMouse, gGuiOk;
+static UINT32 gTheme;
+static VIEW *Vw;
+static CHAR16 gOcVer[64];
+static EFI_INPUT_KEY Key(void) { return Gfx ? GuiKey() : GetKey(); }
+static void Cls(void) { if (!Gfx) ClearAll(); }
 
 /* append s to dst at *pos, padded/truncated to width (0 = natural length) */
 static void Put(CHAR16 *dst, UINTN *pos, CHAR16 *s, UINTN width)
@@ -471,6 +477,11 @@ static INTN Pick(CHAR16 *title, CHAR16 *hint, ITEM *it, UINTN n, UINTN sel)
     UINTN top = 0, visible, i;
     if (!n) return -1;
     if (sel >= n) sel = 0;
+    if (Gfx) {
+        static CHAR16 *ptr[MAXITEMS + 2];
+        for (i = 0; i < n && i < MAXITEMS + 2; i++) ptr[i] = it[i].text;
+        return GuiChoose(title, hint, ptr, n, sel);
+    }
     ClearAll();
     visible = Rows - 5;
     for (;;) {
@@ -500,10 +511,11 @@ static INTN Pick(CHAR16 *title, CHAR16 *hint, ITEM *it, UINTN n, UINTN sel)
     }
 }
 
-static BOOLEAN Confirm(CHAR16 *msg)
+static BOOLEAN AskYN(CHAR16 *msg, BOOLEAN warn)
 {
     CHAR16 t[300];
     UINTN p = 0;
+    if (Gfx) return GuiAsk(warn ? L"Please confirm" : L"Boot Option Manager", msg, warn);
     Put(t, &p, L" ", 0); Put(t, &p, msg, 0); Put(t, &p, L"  (y/n)", 0);
     At(Rows - 3, A_ERR, t);
     for (;;) {
@@ -513,10 +525,12 @@ static BOOLEAN Confirm(CHAR16 *msg)
         if (c == L'N' || k.ScanCode == SC_ESC) return FALSE;
     }
 }
+static BOOLEAN Confirm(CHAR16 *msg) { return AskYN(msg, TRUE); }
 
 static BOOLEAN ReadLine(CHAR16 *prompt, CHAR16 *buf, UINTN max)
 {
     UINTN len = StrLen(buf);
+    if (Gfx) return GuiInput(L"Boot Option Manager", prompt, buf, max);
     for (;;) {
         CHAR16 t[300];
         UINTN p = 0;
@@ -660,11 +674,15 @@ static void CommitNew(UINTN v, CHAR16 *path)
     UINTN i;
 
     DefaultDesc(v, path, desc, DESC_MAX);
-    ClearAll();
-    Header(L"Add boot entry");
-    At(2, A_NORMAL, path);
-    if (!ReadLine(L"Description: ", desc, DESC_MAX)) { Status(A_DIM, L"Add cancelled."); return; }
-    front = Confirm(L"Put it first in the boot order?");
+    if (Gfx) {
+        if (!GuiInput(L"Add boot entry", path, desc, DESC_MAX)) { Status(A_DIM, L"Add cancelled."); return; }
+    } else {
+        ClearAll();
+        Header(L"Add boot entry");
+        At(2, A_NORMAL, path);
+        if (!ReadLine(L"Description: ", desc, DESC_MAX)) { Status(A_DIM, L"Add cancelled."); return; }
+    }
+    front = AskYN(L"Put it first in the boot order?", FALSE);
     dp = FileDevicePath(gVols[v], path);
     if (!dp) { Status(A_ERR, L"Could not build a device path."); return; }
     raw = BuildOpt(LOAD_OPTION_ACTIVE, desc, (UINT8 *)dp, DevicePathSize(dp), NULL, 0, &rawSize);
@@ -700,8 +718,7 @@ static void ScanFlow(void)
     CHAR16 title[100];
     FindVolumes();
     gNCand = gNHidden = 0;
-    ClearAll();
-    At(Rows / 2, A_NORMAL, L" Scanning EFI partitions...");
+    if (!Gfx) { ClearAll(); At(Rows / 2, A_NORMAL, L" Scanning EFI partitions..."); }
     for (v = 0; v < gNVols; v++) {
         EFI_FILE_HANDLE root = VolRoot(v);
         if (!root) continue;
@@ -933,7 +950,7 @@ static void ActBootNext(void)
     if (EFI_ERROR(st)) { SPrint(gStatus, sizeof(gStatus), L"SetVariable failed: %r", st); gStatusAttr = A_ERR; return; }
     Load(); Reselect(num);
     Say(A_OK, L"Boot%s will be booted once on the next restart.", num);
-    if (Confirm(L"Restart now?"))
+    if (AskYN(L"Restart now?", FALSE))
         uefi_call_wrapper(RT->ResetSystem, 4, EfiResetCold, EFI_SUCCESS, 0, NULL);
 }
 
@@ -945,11 +962,10 @@ static void ActBootNow(void)
     EFI_STATUS st;
     EFI_LOADED_IMAGE *li;
     if (!N || e->missing || !e->dpOff) return;
-    if (!(e->attr & LOAD_OPTION_ACTIVE) && !Confirm(L"This entry is disabled. Try to boot it anyway?")) return;
+    if (!(e->attr & LOAD_OPTION_ACTIVE) && !AskYN(L"This entry is disabled. Try to boot it anyway?", TRUE)) return;
     dp = AllocatePool(e->dpLen);
     if (!dp) return;
     CopyMem(dp, e->raw + e->dpOff, e->dpLen);
-    ClearAll();
     st = uefi_call_wrapper(BS->LoadImage, 6, FALSE, gImage, dp, NULL, 0, &h);
     FreePool(dp);
     if (EFI_ERROR(st)) { SPrint(gStatus, sizeof(gStatus), L"LoadImage failed: %r", st); gStatusAttr = A_ERR; return; }
@@ -957,9 +973,11 @@ static void ActBootNow(void)
         li->LoadOptions = e->raw + e->optOff;
         li->LoadOptionsSize = (UINT32)(e->size - e->optOff);
     }
+    if (Gfx) GuiDone(); else ClearAll();
     st = uefi_call_wrapper(BS->StartImage, 3, h, NULL, NULL);
     SetupConsole();
-    ClearAll();
+    if (Gfx) { Gfx = GuiInit(!gNoMouse, gTheme); if (!Gfx) { ClearAll(); } }
+    else ClearAll();
     SPrint(gStatus, sizeof(gStatus), L"Loader returned: %r", st);
     gStatusAttr = A_NORMAL;
 }
@@ -981,7 +999,7 @@ static void ActRestore(void)
     r = Pick(L"Restore boot configuration", L" Replaces ALL current Boot#### entries and BootOrder.", gItems, 2, 0);
     if (r < 0) return;
     file = r == 0 ? L"\\BootMgr.bak" : L"\\BootMgr.auto.bak";
-    ClearAll();
+    Cls();
     if (!Confirm(L"Replace the current boot configuration with this backup?")) return;
     st = RestoreBackup(file);
     Load();
@@ -999,17 +1017,7 @@ static void Draw(void)
     UINTN visible = Rows - 9, top = 0, i;
     CHAR16 t[512], *ocv;
     UINTN p;
-    static CHAR16 ocVer[64];
-    static BOOLEAN ocChecked;
-
-    if (!ocChecked) {
-        UINTN sz = 0;
-        CHAR8 *v = GetVar(L"opencore-version", &gOcVendor, &sz);
-        ocChecked = TRUE;
-        ocVer[0] = 0;
-        if (v) { UINTN k; for (k = 0; k < sz && k < 62 && v[k]; k++) ocVer[k] = v[k]; ocVer[k] = 0; FreePool(v); }
-    }
-    ocv = ocVer;
+    ocv = gOcVer;
 
     p = 0;
     Put(t, &p, L" OpenCore Boot Option Manager ", 0);
@@ -1071,27 +1079,211 @@ static void Draw(void)
     At(Rows - 1, A_KEYS, L" A:add  R:rename  Del/X:delete  B:backup  I:restore  Esc:exit");
 }
 
-EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
+/* ------------------------------------------------------------------ */
+/* Graphical view, drag, help, startup                                 */
+/* ------------------------------------------------------------------ */
+
+static UINT8 Category(ENT *e)
 {
-    BOOLEAN quit = FALSE;
+    CHAR16 *d = e->desc, *p = e->pathStr ? e->pathStr : L"";
+    if (e->isOC) return CAT_OC;
+    if (ContainsCI(d, L"windows") || ContainsCI(p, L"bootmgfw") || ContainsCI(d, L"microsoft")) return CAT_WIN;
+    if (ContainsCI(d, L"shell") || ContainsCI(p, L"shell")) return CAT_SHELL;
+    if (ContainsCI(p, L"MAC(") || ContainsCI(p, L"IPv4") || ContainsCI(p, L"IPv6") || ContainsCI(d, L"network") || ContainsCI(d, L"pxe") || ContainsCI(d, L"http")) return CAT_NET;
+    if (ContainsCI(p, L"USB(") || ContainsCI(d, L"usb")) return CAT_USB;
+    if (ContainsCI(d, L"ubuntu") || ContainsCI(d, L"linux") || ContainsCI(d, L"arch") || ContainsCI(d, L"debian") || ContainsCI(d, L"fedora") ||
+        ContainsCI(d, L"mac") || ContainsCI(d, L"grub") || ContainsCI(d, L"refind") || ContainsCI(d, L"systemd") || ContainsCI(d, L"boot")) return CAT_OS;
+    if (ContainsCI(p, L"HD(") || ContainsCI(p, L"Sata") || ContainsCI(p, L"NVMe") || ContainsCI(p, L"Pci(")) return CAT_DISK;
+    return CAT_OTHER;
+}
+
+/* the last file or folder of a device path, for the Location column */
+static void Where(CHAR16 *path, CHAR16 *out, UINTN max)
+{
+    UINTN n, i, k = 0;
+    out[0] = 0;
+    if (!path) return;
+    n = StrLen(path);
+    for (i = n; i > 0 && path[i - 1] != L'/' ; i--) ;
+    if (i > 0 && path[i - 1] == L'/') {                 /* from the last component back to the "HD(" part */
+        UINTN j = i - 1;
+        while (j > 0 && path[j - 1] != L')') j--;
+        for (k = 0; j + k < n && k < max - 1; k++) out[k] = path[j + k];
+        out[k] = 0;
+    } else StrnCpy(out, path, max - 1), out[max - 1] = 0;
+}
+
+static void BuildView(VIEW *v)
+{
+    UINTN i;
+    v->NRows = N < VMAXROWS ? N : VMAXROWS;
+    v->NOrd = NOrd < v->NRows ? NOrd : v->NRows;
+    v->Sel = Sel;
+    for (i = 0; i < v->NRows; i++) {
+        ENT *e = &E[i]; VROW *r = &v->Row[i];
+        CHAR16 h[5];
+        Hex4(e->num, h);
+        if (e->inOrder) SPrint(r->Pos, sizeof(r->Pos), L"%d", (INTN)i + 1); else StrCpy(r->Pos, L"-");
+        SPrint(r->Entry, sizeof(r->Entry), L"Boot%s", h);
+        StrnCpy(r->Desc, e->desc, 79); r->Desc[79] = 0;
+        Where(e->pathStr, r->Dev, 120);
+        r->Cat = Category(e);
+        r->On = (e->attr & LOAD_OPTION_ACTIVE) != 0;
+        r->InOrder = e->inOrder; r->Missing = e->missing; r->OC = e->isOC;
+        r->Cur = HasCurrent && BootCurrentV == e->num;
+        r->Next = HasNext && BootNextV == e->num;
+    }
+    {
+        CHAR16 c[12], n[12];
+        CHAR16 *s = v->Info; UINTN p = 0;
+        if (HasCurrent) { CHAR16 h[5]; Hex4(BootCurrentV, h); SPrint(c, sizeof(c), L"Boot%s", h); } else StrCpy(c, L"none");
+        if (HasNext) { CHAR16 h[5]; Hex4(BootNextV, h); SPrint(n, sizeof(n), L"Boot%s", h); } else StrCpy(n, L"none");
+        SPrint(s, sizeof(v->Info), L"Started from %s     BootNext: %s     Version %s", c, n, VERSION_STR);
+        p = StrLen(s);
+        if (gOcVer[0]) SPrint(s + p, sizeof(v->Info) - p * 2, L"     OpenCore %s", gOcVer);
+    }
+    v->Path[0] = 0;
+    v->HasSel = N != 0;
+    if (N) {
+        ENT *e = &E[Sel];
+        if (e->pathStr) { StrnCpy(v->Path, e->pathStr, 511); v->Path[511] = 0; }
+        else StrCpy(v->Path, L"(no device path)");
+        v->SelOn = (e->attr & LOAD_OPTION_ACTIVE) != 0;
+        v->SelInOrder = e->inOrder;
+        v->SelNext = HasNext && BootNextV == e->num;
+        v->CanToggle = !e->missing && e->raw != NULL;
+        v->CanBoot = !e->missing && e->dpOff != 0;
+        v->CanUp = e->inOrder && Sel > 0;
+        v->CanDown = e->inOrder && Sel + 1 < NOrd;
+    } else v->SelOn = v->SelInOrder = v->SelNext = v->CanToggle = v->CanBoot = v->CanUp = v->CanDown = FALSE;
+    v->CanEdit = TRUE;
+    v->Status[0] = v->Msg[0] = 0; v->MsgKind = 0;
+    if (gStatusAttr == A_ERR) StrnCpy(v->Status, gStatus, 159);
+    else { StrnCpy(v->Msg, gStatus, 159); v->MsgKind = gStatusAttr == A_OK ? 1 : 0; }
+}
+
+/* drag in the boot-order strip: move the entry at position a to position b */
+static void ActDrag(UINTN a, UINTN b)
+{
+    ENT t;
+    UINT16 num;
+    if (a >= NOrd || b >= NOrd || a == b) return;
+    EnsureBackup();
+    t = E[a]; num = t.num;
+    if (a < b) for (; a < b; a++) E[a] = E[a + 1];
+    else for (; a > b; a--) E[a] = E[a - 1];
+    E[b] = t;
+    WriteOrder();
+    Reselect(num);
+    Say(A_OK, L"Moved Boot%s.", num);
+}
+
+static void ActHelp(void)
+{
+    CHAR16 t[1100], pi[200];
+    pi[0] = 0;
+    if (Gfx) GuiPointerInfo(pi, sizeof(pi));
+    SPrint(t, sizeof(t),
+        L"Boot Option Manager %s\n\n"
+        L"Edits the firmware's Boot#### entries and BootOrder. Changes are written to NVRAM at once, and the first change of a session saves \\BootMgr.auto.bak.\n\n"
+        L"Up / Down: select    [ ] or PgUp / PgDn: move in the order    Space: enable or disable\n"
+        L"O: add or remove from the boot order    Enter: boot now    N: boot it once next time\n"
+        L"A: add    R: rename    Del or X: delete    B: backup    I: restore    Esc: quit\n\n"
+        L"%s\n%s",
+        VERSION_STR,
+        Gfx ? L"Click a row to select it, click the switch to enable or disable, and drag a segment of the strip to reorder." : L"Start with the argument \"text\" or \"theme=light\" to change how it looks.", pi);
+    if (Gfx) GuiNote(L"Help", t, FALSE);
+    else { ClearAll(); Header(L"Help"); At(2, A_NORMAL, L" Keys: see the bottom of the main screen. Press any key."); GetKey(); ClearAll(); }
+}
+
+static EFI_GUID OcVendorGuid = { 0x4D1EDE05, 0x38C7, 0x4A6A, { 0x9C, 0xC6, 0x4B, 0xCC, 0xA8, 0xB3, 0x8C, 0x14 } };
+static CHAR8 *Find8(CHAR8 *h, UINTN n, CHAR8 *w)
+{
+    UINTN m = 0, i;
+    while (w[m]) m++;
+    for (i = 0; i + m <= n; i++) if (!CompareMem(h + i, w, m)) return h + i;
+    return NULL;
+}
+/* light or dark: OpenCanopy's Chardonnay pictures are light; failing that, the picker's background colour */
+static UINT32 DetectTheme(EFI_LOADED_IMAGE *li)
+{
+    EFI_FILE_IO_INTERFACE *fs = NULL; EFI_FILE *root = NULL, *f = NULL;
+    if (li && !EFI_ERROR(BS->HandleProtocol(li->DeviceHandle, &FileSystemProtocol, (VOID **)&fs)) && fs &&
+        !EFI_ERROR(fs->OpenVolume(fs, &root)) &&
+        !EFI_ERROR(root->Open(root, &f, L"\\EFI\\OC\\config.plist", EFI_FILE_MODE_READ, 0))) {
+        UINTN n = 1 << 20; CHAR8 *b = AllocatePool(n);
+        if (b && !EFI_ERROR(f->Read(f, &n, b))) {
+            CHAR8 *k = Find8(b, n, (CHAR8 *)"<key>PickerVariant</key>");
+            if (k) {
+                CHAR8 *v = Find8(k, n - (UINTN)(k - b), (CHAR8 *)"<string>"), *e = v ? Find8(v, n - (UINTN)(v - b), (CHAR8 *)"</string>") : NULL;
+                if (e && Find8(v, (UINTN)(e - v), (CHAR8 *)"Chardonnay")) { FreePool(b); f->Close(f); root->Close(root); return THEME_LIGHT; }
+                if (e && !Find8(v, (UINTN)(e - v), (CHAR8 *)"Auto")) { FreePool(b); f->Close(f); root->Close(root); return THEME_DARK; }
+            }
+        }
+        if (b) FreePool(b);
+        f->Close(f);
+    }
+    if (root) root->Close(root);
+    {
+        UINT8 c[4]; UINTN cs = sizeof(c); UINT32 at;
+        if (!EFI_ERROR(RT->GetVariable(L"DefaultBackgroundColor", &OcVendorGuid, &at, &cs, c)) && cs >= 3) {
+            UINT32 luma = (c[2] * 299 + c[1] * 587 + c[0] * 114) / 1000;
+            if (luma > 140) return THEME_LIGHT;
+        }
+    }
+    return THEME_DARK;
+}
+
+EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
+{
+    BOOLEAN quit = FALSE, wantText = FALSE;
+    EFI_LOADED_IMAGE *li = NULL;
     InitializeLib(image, st);
+    BS->SetWatchdogTimer(0, 0, 0, NULL);
     gImage = image;
     gCand = AllocateZeroPool(sizeof(CAND) * MAXITEMS);
     gItems = AllocateZeroPool(sizeof(ITEM) * (MAXITEMS + 2));
-    if (!gCand || !gItems) return EFI_OUT_OF_RESOURCES;
+    Vw = AllocateZeroPool(sizeof(VIEW));
+    if (!gCand || !gItems || !Vw) return EFI_OUT_OF_RESOURCES;
     SetupConsole();
-    ClearAll();
+    if (!EFI_ERROR(BS->HandleProtocol(image, &LoadedImageProtocol, (VOID **)&li)) && li && li->LoadOptions && li->LoadOptionsSize >= 2) {
+        /* Misc > Tools > Arguments: "text", "nomouse", "theme=light" or "theme=dark" */
+        CHAR16 *o = li->LoadOptions; UINTN n = li->LoadOptionsSize / 2, i;
+        for (i = 0; i + 3 < n; i++) {
+            if ((o[i] == 't' || o[i] == 'T') && o[i + 1] == 'e' && o[i + 2] == 'x' && o[i + 3] == 't') wantText = TRUE;
+            if (i + 6 < n && o[i] == 'n' && o[i + 1] == 'o' && o[i + 2] == 'm' && o[i + 3] == 'o' && o[i + 4] == 'u') gNoMouse = TRUE;
+            if (i + 7 < n && !StrnCmp(o + i, L"theme=", 6)) gTheme = (o[i + 6] == 'l' || o[i + 6] == 'L') ? THEME_LIGHT : THEME_DARK;
+        }
+    }
+    {
+        UINTN sz = 0;
+        CHAR8 *v = GetVar(L"opencore-version", &gOcVendor, &sz);
+        gOcVer[0] = 0;
+        if (v) { UINTN k; for (k = 0; k < sz && k < 62 && v[k]; k++) gOcVer[k] = v[k]; gOcVer[k] = 0; FreePool(v); }
+    }
+#ifdef FORCE_TEXT
+    wantText = TRUE;
+#endif
+#ifdef FORCE_LIGHT
+    gTheme = THEME_LIGHT;
+#endif
+    if (!wantText) { if (!gTheme) gTheme = DetectTheme(li); Gfx = GuiInit(!gNoMouse, gTheme); }
+    gGuiOk = Gfx;
+    Cls();
     Load();
     Status(A_NORMAL, L"");
 
     while (!quit) {
         EFI_INPUT_KEY k;
         CHAR16 c;
-        Draw();
-        k = GetKey();
+        if (Gfx) { BuildView(Vw); GuiDraw(Vw); } else Draw();
+        k = Key();
         c = Up(k.UnicodeChar);
         Status(A_NORMAL, L"");
-        if (k.ScanCode == SC_ESC || c == L'Q') quit = TRUE;
+        if (k.ScanCode == UI_ROW) { UINT32 r = GuiClickRow(); if (r < N) Sel = r; }
+        else if (k.ScanCode == UI_TOG) { UINT32 r = GuiClickRow(); if (r < N) { Sel = r; ActToggleActive(); } }
+        else if (k.ScanCode == UI_DRAG) { UINT32 a = GuiClickRow(), b = GuiDragTo(); if (a < N) { Sel = a; ActDrag(a, b); } }
+        else if (k.ScanCode == SC_ESC || c == L'Q') quit = TRUE;
         else if (k.ScanCode == SC_UP) { if (Sel) Sel--; }
         else if (k.ScanCode == SC_DOWN) { if (Sel + 1 < N) Sel++; }
         else if (k.ScanCode == SC_HOME) Sel = 0;
@@ -1103,16 +1295,18 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
         else if (k.UnicodeChar == CHAR_CARRIAGE_RETURN) ActBootNow();
         else if (c == L'N') ActBootNext();
         else if (c == L'R') ActRename();
-        else if (c == L'A') { AddMenu(); ClearAll(); }
+        else if (c == L'A') { AddMenu(); Cls(); }
         else if (k.ScanCode == SC_DEL || c == L'X') ActDelete();
         else if (c == L'B') ActBackup();
-        else if (c == L'I') { ActRestore(); ClearAll(); }
+        else if (c == L'I') { ActRestore(); Cls(); }
+        else if (c == L'H' || c == L'?') ActHelp();
         if (Sel >= N && N) Sel = N - 1;
     }
 
     FreeEnts();
-    FreePool(gCand); FreePool(gItems);
+    FreePool(gCand); FreePool(gItems); FreePool(Vw);
     if (gVols) FreePool(gVols);
+    if (Gfx) GuiDone();
     ClearAll();
     uefi_call_wrapper(ST->ConOut->EnableCursor, 2, ST->ConOut, TRUE);
     return EFI_SUCCESS;
