@@ -182,15 +182,21 @@ static UINT32 SegAt(INTN x) {
     return (UINT32)i;
 }
 static BOOLEAN PollPointer(EFI_INPUT_KEY *k) {
-    BOOLEAN click = FALSE, release = FALSE, moved = FALSE, b = Btn; INTN ox = Mx, oy = My;
+    BOOLEAN click = FALSE, release = FALSE, moved = FALSE, b = Btn, apb = FALSE, spb = FALSE, got = FALSE; INTN ox = Mx, oy = My;
     if (Ap) {
         EFI_ABSOLUTE_POINTER_STATE st;
         if (!EFI_ERROR(Ap->GetState(Ap, &st))) {
             EFI_ABSOLUTE_POINTER_MODE *m = Ap->Mode;
-            INTN nx = (INTN)((st.CurrentX - m->AbsoluteMinX) * (UINT64)(SW - 1) / (m->AbsoluteMaxX - m->AbsoluteMinX));
-            INTN ny = (INTN)((st.CurrentY - m->AbsoluteMinY) * (UINT64)(SH - 1) / (m->AbsoluteMaxY - m->AbsoluteMinY));
-            if (nx != Mx || ny != My) { Mx = nx; My = ny; moved = TRUE; }
-            b = (st.ActiveButtons & 1) != 0;
+            /* only follow it when its own position changes: some firmwares report one fixed point forever, which
+               would drag the cursor back there on every poll and cancel the trackpad */
+            static UINT64 lx = (UINT64)-1, ly = (UINT64)-1;
+            if (st.CurrentX != lx || st.CurrentY != ly) {
+                INTN nx = (INTN)((st.CurrentX - m->AbsoluteMinX) * (UINT64)(SW - 1) / (m->AbsoluteMaxX - m->AbsoluteMinX));
+                INTN ny = (INTN)((st.CurrentY - m->AbsoluteMinY) * (UINT64)(SH - 1) / (m->AbsoluteMaxY - m->AbsoluteMinY));
+                if ((lx != (UINT64)-1 || (st.ActiveButtons & 1)) && (nx != Mx || ny != My)) { Mx = nx; My = ny; moved = TRUE; }
+                lx = st.CurrentX; ly = st.CurrentY;
+            }
+            apb = (st.ActiveButtons & 1) != 0; got = TRUE;
         }
     }
     if (Sp) {
@@ -205,9 +211,10 @@ static BOOLEAN PollPointer(EFI_INPUT_KEY *k) {
                 Mx += dx; My += dy; moved = TRUE;
                 if (Mx < 0) Mx = 0; if (My < 0) My = 0; if (Mx >= SW) Mx = SW - 1; if (My >= SH) My = SH - 1;
             }
-            b = st.LeftButton;
+            spb = st.LeftButton != 0; got = TRUE;
         }
     }
+    if (got) b = apb || spb;
     click = b && !Btn; release = !b && Btn; Btn = b;
     if (BarArm) {
         if (moved && !BarOn && (Mx - BarX0 > 4 * S || BarX0 - Mx > 4 * S)) BarOn = TRUE;
