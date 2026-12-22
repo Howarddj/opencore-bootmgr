@@ -321,161 +321,105 @@ static VOID Tag(INTN *x, INTN y, CHAR16 *s, UINT32 c) {                /* a smal
     *x += w + 6 * S;
 }
 
+static VOID Hint(INTN *x, INTN y, INTN h, CHAR16 *key, CHAR16 ch, UINT16 scan, CHAR16 *label, BOOLEAN on) {   /* "[key] label", clickable */
+    INTN w = CapW(key) + 6 * S + TextW(FR, label);
+    Cap(*x, y, h, key, on ? C_DIM : P.dis);
+    Text(*x + CapW(key) + 6 * S, y + (h - FR->height) / 2, FR, label, on ? C_TEXT : P.dis, 0);
+    if (on) Hit(*x - 4 * S, y, w + 8 * S, h, scan, ch, 0);
+    *x += w + 18 * S;
+}
+
 VOID GuiDraw(VIEW *v) {
     Last = v; NHits = 0;
-    INTN m = 18 * S, lh = FR->height, y = 0;
+    INTN m = 22 * S, lh = FR->height, y = 16 * S;
     Fill(0, 0, SW, SH, C_BG);
     /* title */
-    y = 14 * S;
     Icon(m, y, IC_ORDER, C_ACCENT);
     Text(m + ICON + 8 * S, y, FB, L"Boot Option Manager", C_TEXT, 0);
-    Text(m + ICON + 8 * S + TextW(FB, L"Boot Option Manager") + 10 * S, y, FR, L"OpenCore tool", C_DIM, 0);
-    {
-        INTN h = lh + 10 * S, by = y - 5 * S, x = SW - m;
-        struct { CHAR16 *l; CHAR16 k; INTN ic; } tb[] = { { L"Quit", 'q', IC_QUIT }, { L"Help", 'h', IC_HELP }, { L"Restore", 'i', IC_RESTORE }, { L"Backup", 'b', IC_SAVE } };
-        for (UINTN i = 0; i < 4; i++) {
-            INTN w = IBtnW(tb[i].l, tb[i].k, 0);
-            if (x - w < m + 520 * S) { w = BtnW(tb[i].l, tb[i].k, 0); if (x - w < m + 520 * S) break; x -= w; Button(x, by, w, h, tb[i].l, tb[i].k, TRUE, FALSE, -1); }
-            else { x -= w; Button(x, by, w, h, tb[i].l, tb[i].k, TRUE, FALSE, tb[i].ic); }
-            x -= 8 * S;
-        }
-    }
-    y += lh + 16 * S;
+    y += lh + 6 * S;
     Text(m, y, FR, v->Info, C_DIM, SW - 2 * m);
-    y += lh + 10 * S;
+    y += lh + 14 * S;
 
-    /* boot-order strip */
-    INTN bx = m, bw = SW - 2 * m, bh = 54 * S, bary = y;
-    StripX0 = bx + 3 * S; StripW = bw - 6 * S; StripN = v->NOrd;
-    Round(bx, y, bw, bh, 10 * S, C_PANEL);
-    if (v->NOrd) {
-        CHAR16 *hint = L"Boot order, first to last. Drag a segment to reorder it";
-        Text(SW - m - TextW(FR, hint), bary - lh - 10 * S, FR, hint, C_DIM, 0);
-    }
-    INTN sx0 = -1, sx1 = -1;
-    for (UINT32 r = 0; r < v->NOrd && r < v->NRows; r++) {
-        VROW *w = &v->Row[r];
-        INTN x0 = StripX0 + (INTN)((INT64)r * StripW / (INT64)v->NOrd), x1 = StripX0 + (INTN)((INT64)(r + 1) * StripW / (INT64)v->NOrd);
-        BOOLEAN lifted = BarOn && r == BarRow;
-        UINT32 fc = CatColor(w->Cat);
-        if (!w->On) fc = Mix(fc, C_PANEL, 90);
-        if (lifted) {
-            Frame(x0 + S, y + 3 * S, x1 - x0 - 2 * S, bh - 6 * S, S, C_DIM);     /* where it was */
-            INTN nx = StripX0 + (INTN)((INT64)BarTo * StripW / (INT64)v->NOrd); x1 += nx - x0; x0 = nx;
-        }
-        Round(x0 + S, y + 3 * S, x1 - x0 - 2 * S, bh - 6 * S, 7 * S, fc);
-        CHAR16 lab[120]; SPrint(lab, sizeof(lab), L"%d  %s", (INTN)r + 1, w->Desc);
-        INTN avail = x1 - x0 - 2 * ICON - 8 * S, lw = ICON + 6 * S + TextW(FR, lab);
-        if (avail > 24 * S) {
-            INTN tw = lw - ICON - 6 * S; if (tw > avail - ICON) tw = avail - ICON;
-            INTN lx = (x0 + x1 - (ICON + 6 * S + tw)) / 2;
-            Icon(lx, y + (bh - ICON) / 2, CatIcon[w->Cat < 8 ? w->Cat : 0], P.segtext);
-            Text(lx + ICON + 6 * S, y + (bh - lh) / 2, FR, lab, P.segtext, tw);
-        } else if (ICON + 8 * S <= x1 - x0) Icon((x0 + x1 - ICON) / 2, y + (bh - ICON) / 2, CatIcon[w->Cat < 8 ? w->Cat : 0], P.segtext);
-        if (!lifted) Hit(x0, y, x1 - x0, bh, UI_BAR, 0, r);
-        if (r == v->Sel) { sx0 = x0; sx1 = x1; }
-    }
-    if (BarOn && BarTo < v->NOrd) {                  /* where it would land */
-        INTN ix = StripX0 + (INTN)((INT64)(BarTo > BarRow ? BarTo + 1 : BarTo) * StripW / (INT64)v->NOrd);
-        Fill(ix - S, y + S, 2 * S, bh - 2 * S, C_TEXT);
-    }
-    if (sx0 >= 0) Frame(sx0, y, sx1 - sx0, bh, 2 * S, C_TEXT);
-    if (!v->NOrd) TextC(bx + bw / 2, y + (bh - lh) / 2, FR, L"BootOrder is empty. Use \"In order\" on an entry below to add it.", C_DIM);
-    y += bh + 14 * S;
-
-    /* toolbar */
-    struct { CHAR16 *l; CHAR16 k; BOOLEAN on; INTN ic; } tb[] = {
-        { L"Up", '[', v->CanUp, IC_UP }, { L"Down", ']', v->CanDown, IC_DOWN },
-        { v->SelOn ? L"Disable" : L"Enable", ' ', v->CanToggle, IC_TOGGLE },
-        { v->SelInOrder ? L"Not in order" : L"In order", 'o', v->HasSel, IC_ORDER },
-        { v->SelNext ? L"Clear next" : L"Next boot", 'n', v->CanBoot, IC_NEXT },
-        { L"Add", 'a', v->CanEdit, IC_NEW }, { L"Rename", 'r', v->CanToggle, IC_NAME }, { L"Delete", 'x', v->HasSel, IC_DELETE },
+    /* footer geometry first, so the list gets what is left */
+    struct { CHAR16 *k; CHAR16 c; UINT16 sc; CHAR16 *l; BOOLEAN on; } ht[] = {
+        { L"[",     '[',  0, L"Move up",   v->CanUp },
+        { L"]",     ']',  0, L"Move down", v->CanDown },
+        { L"Space", ' ',  0, v->SelOn ? L"Disable" : L"Enable", v->CanToggle },
+        { L"O",     'o',  0, v->SelInOrder ? L"Leave order" : L"Join order", v->HasSel },
+        { L"Enter", CHAR_CARRIAGE_RETURN, 0, L"Boot", v->CanBoot },
+        { L"N",     'n',  0, v->SelNext ? L"Clear next" : L"Boot next", v->CanBoot },
+        { L"A",     'a',  0, L"Add", TRUE },
+        { L"R",     'r',  0, L"Rename", v->CanToggle },
+        { L"Del",   'x',  0, L"Delete", v->HasSel },
+        { L"B",     'b',  0, L"Backup", TRUE },
+        { L"I",     'i',  0, L"Restore", TRUE },
+        { L"H",     'h',  0, L"Help", TRUE },
+        { L"Esc",   'q',  0, L"Quit", TRUE },
     };
-    INTN x = m, th = lh + 16 * S;
-    INTN wb = IBtnW(L"Boot now", CHAR_CARRIAGE_RETURN, 0);
-    for (UINTN i = 0; i < sizeof(tb) / sizeof(tb[0]); i++) {
-        INTN w = IBtnW(tb[i].l, tb[i].k, 0);
-        if (x + w > SW - m - wb - 16 * S) { w = BtnW(tb[i].l, tb[i].k, 0); if (x + w > SW - m - wb - 16 * S) break; Button(x, y, w, th, tb[i].l, tb[i].k, tb[i].on, FALSE, -1); }
-        else Button(x, y, w, th, tb[i].l, tb[i].k, tb[i].on, FALSE, tb[i].ic);
-        x += w + 8 * S;
+    UINTN nh = sizeof(ht) / sizeof(ht[0]);
+    INTN hh = lh + 10 * S, avail = SW - 2 * m, rows = 1, rx = 0;
+    for (UINTN i = 0; i < nh; i++) {
+        INTN w = CapW(ht[i].k) + 6 * S + TextW(FR, ht[i].l) + 18 * S;
+        if (rx + w > avail + 18 * S) { rows++; rx = 0; }
+        rx += w;
     }
-    Button(SW - m - wb, y, wb, th, L"Boot now", CHAR_CARRIAGE_RETURN, v->CanBoot, TRUE, IC_PLAY);
-    y += th + 14 * S;
+    INTN footh = rows * (hh + 4 * S);
+    INTN msgh = lh + 8 * S;
+    INTN pathh = lh + 10 * S;
+    INTN bottom = SH - 16 * S - footh - msgh - pathh - 8 * S;
 
-    /* table */
+    /* list */
     INTN tx = m, tw = SW - 2 * m, rh = lh + 14 * S;
-    INTN cx[7] = { 0, 44, 150, 214, 560, 0, 0 };
-    for (int i = 0; i < 5; i++) cx[i] = tx + 12 * S + cx[i] * S * (tw - 24 * S) / (1240 * S);
-    CHAR16 *hd[5] = { L"#", L"Entry", L"On", L"Description", L"Location" };
-    INTN detailh = 2 * (lh + 2 * S) + 16 * S;
-    INTN bottom = SH - m - (lh + 8 * S) * 3 - detailh - 10 * S;
+    INTN cx[4] = { tx + 16 * S, tx + 16 * S + 36 * S, tx + 16 * S + 36 * S + 46 * S, tx + tw * 62 / 100 };
     Round(tx, y, tw, bottom - y, 10 * S, C_PANEL);
-    for (int i = 0; i < 5; i++) Text(cx[i], y + 8 * S, FB, hd[i], C_DIM, 0);
-    Text(tx + tw - 12 * S - TextW(FB, L"Status"), y + 8 * S, FB, L"Status", C_DIM, 0);
-    y += rh;
-    Fill(tx, y - 3 * S, tw, S, C_LINE);
+    y += 8 * S;
     UINT32 fit = (UINT32)((bottom - y - 6 * S) / rh), top = 0;
     if (fit < 1) fit = 1;
     if (v->Sel >= fit) top = v->Sel - fit + 1;
+    if (top + fit > v->NRows && v->NRows > fit) top = v->NRows - fit;
     for (UINT32 r = top; r < v->NRows && r < top + fit; r++, y += rh) {
         VROW *w = &v->Row[r];
-        if (r == v->Sel) Round(tx + 4 * S, y, tw - 8 * S, rh - 2 * S, 6 * S, C_SELROW);
+        if (r == v->Sel) Round(tx + 5 * S, y, tw - 10 * S, rh - 2 * S, 6 * S, C_SELROW);
         BOOLEAN live = w->InOrder && w->On && !w->Missing;
         UINT32 fg = w->Missing ? C_RED : live ? C_TEXT : C_DIM;
         INTN ty = y + (rh - lh) / 2 - S;
-        Text(cx[0], ty, FR, w->Pos, C_DIM, cx[1] - cx[0] - 6 * S);
-        Text(cx[1], ty, FR, w->Entry, C_DIM, cx[2] - cx[1] - 8 * S);
-        if (!w->Missing) { Switch(cx[2], y + (rh - 18 * S) / 2 - S, w->On, !w->InOrder); Hit(cx[2] - 4 * S, y, 42 * S, rh, UI_TOG, 0, r); }
-        Icon(cx[3], y + (rh - ICON) / 2 - S, CatIcon[w->Cat < 8 ? w->Cat : 0], live ? CatColor(w->Cat) : Mix(CatColor(w->Cat), C_PANEL, 110));
-        Text(cx[3] + ICON + 8 * S, ty, FR, w->Desc, fg, cx[4] - cx[3] - ICON - 16 * S);
-        Text(cx[4], ty, FR, w->Dev, C_DIM, tx + tw - 12 * S - 200 * S - cx[4]);
-        INTN tgx = tx + tw - 12 * S;
-        {   /* tags, right-aligned: measure first */
-            CHAR16 *tg[5]; UINT32 tc[5]; UINTN nt = 0;
-            if (w->OC) { tg[nt] = L"OpenCore"; tc[nt++] = C_ORANGE; }
-            if (w->Cur) { tg[nt] = L"current"; tc[nt++] = C_GREEN; }
-            if (w->Next) { tg[nt] = L"next boot"; tc[nt++] = C_ACCENT; }
-            if (w->Missing) { tg[nt] = L"missing"; tc[nt++] = C_RED; }
-            else if (!w->InOrder) { tg[nt] = L"not in order"; tc[nt++] = C_DIM; }
-            else if (!w->On) { tg[nt] = L"disabled"; tc[nt++] = C_DIM; }
-            INTN tot = 0; for (UINTN q = 0; q < nt; q++) tot += TextW(FR, tg[q]) + 22 * S;
-            INTN px = tgx - tot + 6 * S;
-            for (UINTN q = 0; q < nt; q++) Tag(&px, y + (rh - (lh + 2 * S)) / 2 - S, tg[q], tc[q]);
-        }
+        Text(cx[0], ty, FR, w->Pos, C_DIM, 30 * S);
+        if (!w->Missing) { Switch(cx[1], y + (rh - 18 * S) / 2 - S, w->On, !w->InOrder); Hit(cx[1] - 4 * S, y, 42 * S, rh, UI_TOG, 0, r); }
+        Icon(cx[2], y + (rh - ICON) / 2 - S, CatIcon[w->Cat < 8 ? w->Cat : 0], live ? CatColor(w->Cat) : Mix(CatColor(w->Cat), C_PANEL, 110));
+        CHAR16 st[48]; st[0] = 0;                       /* one short status in words, no pills */
+        if (w->Missing) StrCpy(st, L"missing");
+        else if (w->Next) StrCpy(st, L"next boot");
+        else if (w->Cur) StrCpy(st, L"current");
+        else if (!w->InOrder) StrCpy(st, L"not in order");
+        else if (!w->On) StrCpy(st, L"disabled");
+        INTN sw2 = TextW(FR, st);
+        Text(cx[2] + ICON + 8 * S, ty, FR, w->Desc, fg, cx[3] - cx[2] - ICON - 20 * S);
+        Text(cx[3], ty, FR, w->Dev, C_DIM, tx + tw - 16 * S - sw2 - 16 * S - cx[3]);
+        if (st[0]) Text(tx + tw - 16 * S - sw2, ty, FR, st, w->Missing ? C_RED : w->Next ? C_ACCENT : w->Cur ? C_GREEN : C_DIM, 0);
         Hit(tx, y, tw, rh, UI_ROW, 0, r);
     }
-    /* the selected entry's full device path */
-    y = bottom + 10 * S;
-    Round(tx, y, tw, detailh, 8 * S, C_PANEL);
-    {
-        INTN pw = tw - 2 * 14 * S;
-        CHAR16 l1[300], l2[300]; UINTN i = 0, j = 0;
-        l1[0] = l2[0] = 0;
-        if (v->HasSel) {
-            CHAR16 *p = v->Path, tmp[300]; UINTN n = StrLen(p), cut = n < 299 ? n : 299;
-            for (;;) { StrnCpy(tmp, p, cut); tmp[cut] = 0; if (cut <= 1 || TextW(FR, tmp) <= pw) break; cut--; }
-            for (i = 0; i < cut && i < 299; i++) l1[i] = p[i];
-            l1[i] = 0;
-            for (j = 0; cut + j < n && j < 299; j++) l2[j] = p[cut + j];
-            l2[j] = 0;
-        }
-        Text(tx + 14 * S, y + 8 * S, FR, v->HasSel ? l1 : L"No boot entries found.", v->HasSel ? C_TEXT : C_DIM, pw);
-        if (l2[0]) Text(tx + 14 * S, y + 8 * S + lh + 2 * S, FR, l2, C_TEXT, pw);
-    }
-    /* footer */
-    y = bottom + 10 * S + detailh + 10 * S;
-    {
-        CHAR16 t[220]; SPrint(t, sizeof(t), L"%d entr%s, %d in the boot order. Changes are written to NVRAM at once; a snapshot is kept in \\BootMgr.auto.bak.",
-                              v->NRows, v->NRows == 1 ? L"y" : L"ies", v->NOrd);
-        Text(m, y, FR, t, C_DIM, SW - 2 * m);
-    }
-    y += lh + 8 * S;
+    if (!v->NRows) TextC(tx + tw / 2, bottom / 2, FR, L"No boot entries found. Press A to add one.", C_DIM);
+
+    /* the selected entry's device path, then the last message */
+    y = bottom + 8 * S;
+    Text(m, y, FR, v->HasSel ? v->Path : L"", C_DIM, SW - 2 * m);
+    y += pathh;
     if (v->Status[0]) { Icon(m, y + (lh - ICON) / 2, IC_WARN, C_RED); Text(m + ICON + 8 * S, y, FR, v->Status, C_RED, SW - 2 * m - ICON - 8 * S); }
-    y += lh + 8 * S;
-    if (v->Msg[0]) {
-        UINT32 c = v->MsgKind == 2 ? C_RED : v->MsgKind == 1 ? C_GREEN : C_DIM;
-        Icon(m, y + (lh - ICON) / 2, v->MsgKind == 2 ? IC_WARN : v->MsgKind == 1 ? IC_OK : IC_INFO, c);
+    else if (v->Msg[0]) {
+        UINT32 c = v->MsgKind == 1 ? C_GREEN : C_DIM;
+        Icon(m, y + (lh - ICON) / 2, v->MsgKind == 1 ? IC_OK : IC_INFO, c);
         Text(m + ICON + 8 * S, y, FR, v->Msg, c, SW - 2 * m - ICON - 8 * S);
+    }
+    y += msgh;
+
+    /* key hints, wrapped */
+    {
+        INTN x = m;
+        for (UINTN i = 0; i < nh; i++) {
+            INTN w = CapW(ht[i].k) + 6 * S + TextW(FR, ht[i].l) + 18 * S;
+            if (x + w > m + avail + 18 * S) { x = m; y += hh + 4 * S; }
+            Hint(&x, y, hh, ht[i].k, ht[i].c, ht[i].sc, ht[i].l, ht[i].on);
+        }
     }
     if (!BarOn) { CopyMem(Saved, Fb, SW * SH * 4); DimOk = FALSE; }
     Present();

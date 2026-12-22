@@ -9,7 +9,7 @@
  */
 #include "ui.h"
 
-#define VERSION_STR  L"0.2.2"
+#define VERSION_STR  L"0.3.0"
 #define MAXE         128
 #define MAXITEMS     400
 #define DESC_MAX     80
@@ -1191,7 +1191,7 @@ static void ActHelp(void)
         L"A: add    R: rename    Del or X: delete    B: backup    I: restore    Esc: quit\n\n"
         L"%s\n%s",
         VERSION_STR,
-        Gfx ? L"Click a row to select it, click the switch to enable or disable, and drag a segment of the strip to reorder." : L"Start with the argument \"text\" or \"theme=light\" to change how it looks.", pi);
+        Gfx ? L"Click a row to select it, click the switch to enable or disable, or click a key hint at the bottom." : L"Start with the argument \"text\" or \"theme=light\" to change how it looks.", pi);
     if (Gfx) GuiNote(L"Help", t, FALSE);
     else { ClearAll(); Header(L"Help"); At(2, A_NORMAL, L" Keys: see the bottom of the main screen. Press any key."); GetKey(); ClearAll(); }
 }
